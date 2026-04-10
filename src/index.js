@@ -767,6 +767,17 @@ async function commentImportForAdmin (event) {
         default:
           throw new Error(`不支持 ${event.source} 的导入，请更新 Twikoo 云函数至最新版本`)
       }
+      // 重新映射 ID：先建立 旧ID -> 新ID 的映射表，再更新 pid/rid 引用
+      const idMap = {}
+      for (const comment of comments) {
+        const newId = uuidv4().replace(/-/g, '')
+        idMap[comment._id] = newId
+        comment._id = comment.id = newId
+      }
+      for (const comment of comments) {
+        if (comment.pid && idMap[comment.pid]) comment.pid = idMap[comment.pid]
+        if (comment.rid && idMap[comment.rid]) comment.rid = idMap[comment.rid]
+      }
       // TODO: 考虑并行导入
       for (const comment of comments) await save(comment)
       log(`导入成功`)
@@ -894,11 +905,12 @@ async function commentSubmit (event, request) {
 
 // 保存评论
 async function save (data) {
-  data.id = data._id = uuidv4().replace(/-/g, '')
+  if (!data._id) data.id = data._id = uuidv4().replace(/-/g, '')
+  else data.id = data._id
   await db.saveCommentStmt.bind(
     data._id, data.uid ?? '', data.nick ?? '', data.mail ?? '', data.mailMd5 ?? '',
     data.link ?? '', data.ua ?? '', data.ip ?? '', data.ipRegion ?? '',
-    data.master ?? 0, data.url, data.href, data.comment, data.pid ?? '', data.rid ?? '',
+    data.master ?? 0, data.url, data.href ?? '', data.comment, data.pid ?? '', data.rid ?? '',
     data.isSpam ?? 0, data.created, data.updated,
     JSON.stringify(data.like ?? []), data.top ?? 0, data.avatar ?? ''
   ).run()
