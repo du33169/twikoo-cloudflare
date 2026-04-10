@@ -6,6 +6,7 @@
 
 import { v4 as uuidv4 } from 'uuid' // 用户 id 生成
 import xss from 'xss'
+import { WorkerMailer } from 'worker-mailer'
 
 // Cloudflare request.cf 地理信息 (每次请求更新，用于新评论提交)
 let currentRequestGeo = { ip: null, region: '' }
@@ -62,8 +63,10 @@ setCustomLibs({
     createTransport (config) {
       return {
         verify () {
-          if (!config.service || (config.service.toLowerCase() !== 'sendgrid' && config.service.toLowerCase() !== 'mailchannels' && config.service.toLowerCase() !== 'resend')) {
-            throw new Error('仅支持 SendGrid 、 MailChannels 、 resend 邮件服务。')
+          const service = config.service && config.service.toLowerCase()
+          const isApiService = service === 'sendgrid' || service === 'mailchannels' || service === 'resend'
+          if (!isApiService && !config.host) {
+            throw new Error('请配置邮件服务：Cloudflare版本支持 SendGrid、MailChannels、resend（填写 SMTP_SERVICE），或填写 SMTP_HOST 使用标准 SMTP 服务器。')
           }
           if (!config.auth || !config.auth.user) {
             throw new Error('需要在 SMTP_USER 中配置账户名，如果邮件服务不需要可随意填写。')
@@ -75,7 +78,8 @@ setCustomLibs({
         },
 
         sendMail ({ from, to, subject, html }) {
-          if (config.service.toLowerCase() === 'sendgrid') {
+          const service = config.service && config.service.toLowerCase()
+          if (service === 'sendgrid') {
             return fetch('https://api.sendgrid.com/v3/mail/send', {
               method: 'POST',
               headers: {
@@ -89,7 +93,7 @@ setCustomLibs({
                 content: [{ type: 'text/html', value: html }],
               })
             })
-          } else if (config.service.toLowerCase() === 'mailchannels') {
+          } else if (service === 'mailchannels') {
             return fetch('https://api.mailchannels.net/tx/v1/send', {
               method: 'POST',
               headers: {
@@ -104,7 +108,7 @@ setCustomLibs({
                 content: [{ type: 'text/html', value: html }],
               })
             })
-          } else if (config.service.toLowerCase() === 'resend') {
+          } else if (service === 'resend') {
             return fetch('https://api.resend.com/emails', {
               method: 'POST',
               headers: {
@@ -119,6 +123,29 @@ setCustomLibs({
                 html: html,
               })
             })
+          } else {
+            // 默认使用 worker-mailer 通过标准 SMTP 发送（需配置 SMTP_HOST）
+            return WorkerMailer.send(
+              {
+                host: config.host,
+                port: config.port || 587,
+                secure: config.secure || false,
+                credentials: {
+                  username: config.auth.user,
+                  password: config.auth.pass,
+                },
+                authType: 'plain',
+              },
+              {
+                from: {
+                  name: from,
+                  email:config.auth.user
+                },
+                to,
+                subject,
+                html,
+              }
+            )
           }
         }
       }
